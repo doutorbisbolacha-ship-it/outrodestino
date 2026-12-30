@@ -11,10 +11,19 @@ jobs:
           java-version: '21'
       - name: Montar projeto com o MDK do Forge
         run: |
+          for z in *.zip; do [ -f "$z" ] && unzip -oq "$z" -d extraido; done
+          TOML=$(find . -path '*/resources/META-INF/mods.toml' -print -quit)
+          if [ -z "$TOML" ]; then
+            echo "Codigo nao encontrado. Arquivos no repositorio:"
+            find . -type f -not -path './.git/*'
+            exit 1
+          fi
+          MAIN=${TOML%/resources/META-INF/mods.toml}
           curl -fL -o mdk.zip https://maven.minecraftforge.net/net/minecraftforge/forge/1.21.1-52.1.0/forge-1.21.1-52.1.0-mdk.zip
           unzip -q mdk.zip -d mdk
           rm -rf mdk/src
-          cp -r src mdk/src
+          mkdir -p mdk/src
+          cp -r "$MAIN" mdk/src/main
           sed -i 's/^mod_id=.*/mod_id=destino/; s/^mod_group_id=.*/mod_group_id=com.destino.mod/' mdk/gradle.properties
       - name: Compilar
         working-directory: mdk
