@@ -1,36 +1,80 @@
-name: Compilar DESTINO
-on: [push, workflow_dispatch]
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-      - name: Montar projeto com o MDK do Forge
-        run: |
-          for z in *.zip; do [ -f "$z" ] && unzip -oq "$z" -d extraido; done
-          TOML=$(find . -path '*/resources/META-INF/mods.toml' -print -quit)
-          if [ -z "$TOML" ]; then
-            echo "Codigo nao encontrado. Arquivos no repositorio:"
-            find . -type f -not -path './.git/*'
-            exit 1
-          fi
-          MAIN=${TOML%/resources/META-INF/mods.toml}
-          curl -fL -o mdk.zip https://maven.minecraftforge.net/net/minecraftforge/forge/1.21.1-52.1.0/forge-1.21.1-52.1.0-mdk.zip
-          unzip -q mdk.zip -d mdk
-          rm -rf mdk/src
-          mkdir -p mdk/src
-          cp -r "$MAIN" mdk/src/main
-          sed -i 's/^mod_id=.*/mod_id=destino/; s/^mod_group_id=.*/mod_group_id=com.destino.mod/' mdk/gradle.properties
-      - name: Compilar
-        working-directory: mdk
-        run: |
-          chmod +x gradlew
-          ./gradlew build --no-daemon
-      - uses: actions/upload-artifact@v4
-        with:
-          name: destino-mod
-          path: mdk/build/libs/*.jar
+package com.destino.mod;
+
+import java.util.HashMap;
+import java.util.Map;
+import java.util.UUID;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundSetSubtitleTextPacket;
+import net.minecraft.network.protocol.game.ClientboundSetTitleTextPacket;
+import net.minecraft.network.protocol.game.ClientboundSetTitlesAnimationPacket;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.sounds.SoundEvents;
+import net.minecraft.sounds.SoundSource;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.common.Mod;
+
+/** Opening narration, shown once to each player in a world. */
+@Mod.EventBusSubscriber(modid = DestinoMod.MODID, bus = Mod.EventBusSubscriber.Bus.FORGE)
+public final class Incursao {
+    private static final String SEEN = "destinoIncursao";
+    private static final int STEP = 70;
+    private static final String[] LINES = {
+            "Duas terras. Dois mundos.",
+            "Duas histórias que jamais deveriam se encontrar.",
+            "Então veio a Incursão.",
+            "As fronteiras desapareceram. Montanhas se partiram.",
+            "Civilizações foram separadas, e outras foram destruídas.",
+            "Do que restou, nasceu um novo mundo.",
+            "E sobre suas ruínas, um novo domínio começou a surgir.",
+            "O domínio de DESTINO."
+    };
+    private static final Map<UUID, Integer> RUNNING = new HashMap<>();
+
+    @SubscribeEvent
+    public static void login(PlayerEvent.PlayerLoggedInEvent event) {
+        if (!(event.getEntity() instanceof ServerPlayer p)) return;
+        if (p.getPersistentData().getBoolean(SEEN)) return;
+        RUNNING.put(p.getUUID(), 0);
+        p.addEffect(new MobEffectInstance(MobEffects.BLINDNESS, STEP * (LINES.length + 1), 0, false, false));
+    }
+
+    @SubscribeEvent
+    public static void tick(TickEvent.PlayerTickEvent event) {
+        if (event.phase != TickEvent.Phase.END || !(event.player instanceof ServerPlayer p)) return;
+        Integer t = RUNNING.get(p.getUUID());
+        if (t == null) return;
+        p.invulnerableTime = 20;
+        int line = t / STEP;
+        if (line < LINES.length) {
+            // The action bar fades quickly, so it is refreshed
+            if (t % 20 == 0) p.displayClientMessage(Component.literal(LINES[line]), true);
+            if (t == STEP * 2) {
+                p.playNotifySound(SoundEvents.LIGHTNING_BOLT_THUNDER, SoundSource.MASTER, 1F, 0.6F);
+            }
+            RUNNING.put(p.getUUID(), t + 1);
+            return;
+        }
+        p.connection.send(new ClientboundSetTitlesAnimationPacket(20, 80, 20));
+        p.connection.send(new ClientboundSetSubtitleTextPacket(Component.literal("BEM-VINDO AO NOVO MUNDO.")));
+        p.connection.send(new ClientboundSetTitleTextPacket(Component.empty()));
+        RUNNING.remove(p.getUUID());
+        p.getPersistentData().putBoolean(SEEN, true);
+    }
+
+    /** Keeps the "already seen" mark after death or returning from the End. */
+    @SubscribeEvent
+    public static void clone(PlayerEvent.Clone event) {
+        if (event.getOriginal().getPersistentData().getBoolean(SEEN)) {
+            event.getEntity().getPersistentData().putBoolean(SEEN, true);
+        }
+    }
+
+    @SubscribeEvent
+    public static void logout(PlayerEvent.PlayerLoggedOutEvent event) {
+        RUNNING.remove(event.getEntity().getUUID());
+    }
+}
